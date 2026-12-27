@@ -18,6 +18,16 @@ The processor scans subfolders and keeps relative paths. It copies unchanged bun
 
 The bar above the activity log shows the current stage, elapsed time, an active file and busy workers. Indexing counts all files. Processing starts a separate count for UnityFS bundles and shows how many were updated, unchanged or failed. The Windows taskbar also shows conversion progress when the window is minimized. The percentage measures files completed, so a large bundle can take longer than several small ones. Each worker handles one bundle at a time. Switching off **LZMA compression** speeds up conversion at the cost of larger output files.
 
+### Automatic optic migration
+
+The built-in remap and JSON maps containing the same EFT 40743 → 48982 OpticSight script mapping enable **Automatic optic migration**. Click **Process bundles** as usual. You can rerun a pack that already had its references remapped.
+
+BundleMaster reopens each migrated bundle before replacing the destination file. It checks the script bindings, component attachments, scope transform, lens renderer, optic settings and adjustable zoom handler. If a check fails, the destination stays untouched. The activity log reports the number of verified modes and bundles and the output folder. When using a separate output folder, install the files from that folder before testing in game.
+
+For supported fixed and adjustable scopes and magnifiers, BundleMaster merges legacy ScopeData, camera, effects and reticle fields into OpticSettings. It relinks OpticSight and the zoom handler, preserves per-mode fields of view, zoom curves and reticle meshes, and rebuilds the affected component lists and preload ranges. It drops the obsolete Crossfair material only when the retired reticle was its only owner in the file. Existing 5.0 optics skip this step.
+
+Use a separate output folder and review failures. Ambiguous camera layouts and legacy thermal or night vision data require manual work. Check lens rendering, reticle alignment and each zoom mode in-game. The tool cannot create a missing decorative lens.
+
 ### Dependency warnings
 
 Select the entire mod bundle folder, including shared bundles alongside the item subfolders. The processor checks references against the other bundles in that run. It preserves sibling assets and their IDs. Warnings are grouped by the missing dependency or asset. Set **Settings → Log level** to **Info** before processing to see additional affected paths.
@@ -28,9 +38,9 @@ Select the entire mod bundle folder, including shared bundles alongside the item
 
 ### What gets changed
 
-A Unity object reference identifies a serialized file and a PathID within it. The tool uses the source file's external dependency table to select the correct CAB before changing a PathID. This includes material shader pointers and AssetBundle preload tables. Local object IDs, local references and the original Unity version are preserved.
+A Unity object reference identifies a serialized file and a PathID within it. The tool uses the source file's external dependency table to select the correct CAB before changing a PathID. This includes material shader pointers and AssetBundle preload tables. Surviving objects retain their IDs and the file retains its original Unity version.
 
-The tool needs embedded type trees to edit references. It cannot recompile embedded shaders, migrate incompatible components or scripts, or reconstruct removed assets. An unchanged bundle may still require a Unity rebuild. Unresolved references can also point to other mods. Review them against your mod's dependencies.
+The tool needs embedded type trees to edit references. It cannot recompile embedded shaders, automatically update arbitrary scripts, or reconstruct removed assets. An unchanged bundle may still require a Unity rebuild. Unresolved references can also point to other mods. Review them against your mod's dependencies.
 
 ## Make a map for a different build
 
@@ -48,6 +58,8 @@ dotnet publish WTT_BundleMaster/WTT_BundleMaster.csproj -c Release -r win-x64 --
 dotnet run --project tests/BundleSmoke -c Release -- "E:\SPT 4.1.x" "E:\SPT 5.0.x"
 ```
 
-The smoke test expects the two builds above. It checks shader and preload resolution, local identity, CAB collisions, compression, progress reporting, worker limits, repeat processing, and generation and reloading of the JSON map. Append optional mod bundle directories to process copies. The test prints its temporary output directory.
+The smoke test expects the two builds above. It checks fixed and adjustable optics, shader and preload resolution, local identity, CAB collisions, compression, progress reporting, worker limits, repeat processing, and generation and reloading of the JSON map. Append optional mod bundle directories to process copies. The test prints its temporary output directory.
 
-The embedded resource is gzip-compressed BundleMaster JSON at `WTT_BundleMaster/Resources/SPT-4.1-5.0.json.gz`. The original 2019 → 2022 JSON remains in the repository for manual loading.
+To regenerate the embedded optic type layouts and unbound defaults from build 48982, run `dotnet run --project tests/BundleSmoke -c Release -- --export-optics "E:\SPT 5.0.x" WTT_BundleMaster/Resources/Optics-48982.gz` and rebuild.
+
+The embedded remap is gzip-compressed BundleMaster JSON at `WTT_BundleMaster/Resources/SPT-4.1-5.0.json.gz`. The original 2019 → 2022 JSON remains in the repository for manual loading.

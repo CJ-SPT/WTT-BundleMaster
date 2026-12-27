@@ -6,7 +6,12 @@
     <div class="map-art" aria-hidden="true"></div>
     @if (Remapper.Map is { } map)
     {
-        <div class="eyebrow live"><i></i>Active remap</div>
+        <div class="eyebrow live"><i></i>Active remap
+            @if (map.SupportsOptics)
+            {
+                <span title="Converts supported 4.1 scopes and magnifiers to OpticSettings during processing">· Automatic optic migration</span>
+            }
+        </div>
         @if (Remapper.LoadedName == RemapperService.DefaultName)
         {
             <div class="map-name">SPT 4.1 <Icon Name="arrow"/><span class="visually-hidden">to</span> SPT 5.0.x</div>

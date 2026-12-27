@@ -3,6 +3,12 @@ using AssetsTools.NET.Extra;
 using WTT_BundleMaster;
 using WTT_BundleMaster.Services;
 
+if (args is ["--export-optics", var game, var schema])
+{
+    OpticTests.ExportSchema(game, schema);
+    return;
+}
+
 if (args.Length < 2) throw new ArgumentException("Provide SPT 4.1 and 5.0.x roots, then optional mod bundle directories.");
 var source = BundleMapper.ResolveRoot(args[0]);
 var target = BundleMapper.ResolveRoot(args[1]);
@@ -16,6 +22,24 @@ var replacer = new ReplacerService(log, config);
 await mapper.LoadDefaultRemapAsync();
 ShowLog();
 var map = mapper.Map ?? throw new InvalidDataException("Missing embedded map.");
+
+await OpticTests.VerifyAsync(source, work, replacer, map);
+ShowLog();
+
+var brokenScope = OpticTests.CreateBrokenScope(source, work);
+var scopeDir = Path.GetDirectoryName(brokenScope)!;
+var originalScope = File.ReadAllBytes(brokenScope);
+config.Config.Overwrite = true;
+config.Config.CompressBundles = false;
+await replacer.ProcessBundlesAsync(scopeDir, scopeDir, map);
+config.Config.Overwrite = false;
+config.Config.CompressBundles = true;
+Check(replacer.Progress is { Failed: 1, Updated: 0 } &&
+      log.Logs.Any(e => e.Level == LogLevel.Error && e.Message.Contains("ScopeTransform")),
+    "Missing ScopeTransform was not reported.");
+Check(originalScope.SequenceEqual(File.ReadAllBytes(brokenScope)) && Directory.GetFiles(scopeDir).Length == 1,
+    "Failed optic validation changed the source or left a staged file.");
+log.Clear();
 
 var input = Directory.CreateDirectory(Path.Combine(work, "input")).FullName;
 var output = Path.Combine(work, "output");

@@ -83,7 +83,8 @@ public sealed class ReplacerService(LogService logger, ConfigurationService conf
                 ProcessSingleBundle(path, Path.Combine(output, relative), map, localCabs, compress, result);
                 completed.Add(result);
                 success = true;
-                logger.Log($"{relative} updated {result.Pointers} references.", LogLevel.Info);
+                var detail = result.Optics > 0 ? $" Verified {result.Optics} migrated optic modes." : "";
+                logger.Log($"{relative} updated {result.Pointers} references.{detail}", LogLevel.Info);
             }
             catch (Exception ex)
             {
@@ -98,7 +99,11 @@ public sealed class ReplacerService(LogService logger, ConfigurationService conf
 
         tracker.SetStage(BundleStage.Checking);
         var changed = completed.Count(r => r.Changed);
+        var optics = completed.Sum(r => r.Optics);
         var unresolved = ReportDependencies(completed);
+        if (optics > 0)
+            logger.Log($"Migrated and verified {optics} optic modes in {completed.Count(r => r.Optics > 0)} bundles. " +
+                       $"Saved to {output}", LogLevel.Success);
         logger.Log($"{changed} updated, {completed.Count - changed} unchanged, {failed} failed. " +
                    $"{unresolved} bundles with unresolved references. Elapsed {tracker.Elapsed.TotalSeconds:N1} s.",
             failed > 0 ? LogLevel.Error : unresolved > 0 ? LogLevel.Warning : LogLevel.Success);
@@ -187,6 +192,8 @@ public sealed class ReplacerService(LogService logger, ConfigurationService conf
     {
         public string File { get; } = file;
         public int Pointers;
+        public Dictionary<string, List<long>> MigratedSights { get; } = [];
+        public int Optics => MigratedSights.Values.Sum(ids => ids.Count);
         public bool Changed;
         public Dictionary<string, HashSet<long>> Objects { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, HashSet<long>> LocalReferences { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -211,8 +218,9 @@ public sealed class ReplacerService(LogService logger, ConfigurationService conf
                 foreach (var index in indices)
                 {
                     var instance = manager.LoadAssetsFileFromBundle(bundle, index);
+                    var changed = Rewrite(manager, instance, map, localCabs, result);
                     result.Objects.Add(instance.name, instance.file.AssetInfos.Select(a => a.PathId).ToHashSet());
-                    if (!Rewrite(manager, instance, map, localCabs, result)) continue;
+                    if (!changed) continue;
                     bundle.file.BlockAndDirInfo.DirectoryInfos[index].SetNewData(instance.file);
                     result.Changed = true;
                 }
@@ -232,15 +240,15 @@ public sealed class ReplacerService(LogService logger, ConfigurationService conf
                 if (input.Equals(output, StringComparison.OrdinalIgnoreCase)) return;
                 File.Copy(input, temp);
             }
+            var staged = temp;
             if (result.Changed && compress)
             {
                 Compress(temp, packed);
-                File.Move(packed, output, true);
+                staged = packed;
             }
-            else
-            {
-                File.Move(temp, output, true);
-            }
+            if (result.MigratedSights.Count > 0)
+                OpticValidation.Verify(staged, result.MigratedSights);
+            File.Move(staged, output, true);
         }
         finally
         {
@@ -286,7 +294,8 @@ public sealed class ReplacerService(LogService logger, ConfigurationService conf
             renamed = true;
         }
 
-        if (dependencies.Count == 0 && (local.Count == 0 || !file.Metadata.TypeTreeEnabled)) return false;
+        var optics = map.SupportsOptics && OpticMigration.IsLegacy(file) ? new OpticMigration(file) : null;
+        if (optics == null && dependencies.Count == 0 && (local.Count == 0 || !file.Metadata.TypeTreeEnabled)) return false;
         if (!file.Metadata.TypeTreeEnabled)
             throw new InvalidDataException("The bundle has no type tree to locate external references.");
 
@@ -294,10 +303,16 @@ public sealed class ReplacerService(LogService logger, ConfigurationService conf
         foreach (var group in file.AssetInfos.GroupBy(a => a.TypeIdOrIndex))
         {
             var template = manager.GetTemplateBaseField(instance, group.First());
-            if (!HasReferences(template, renamed)) continue;
+            if (!HasReferences(template, renamed) && (optics == null || group.First().TypeId != (int)AssetClassID.MonoScript))
+                continue;
             foreach (var asset in group)
             {
                 var root = manager.GetBaseField(instance, asset);
+                if (optics != null)
+                {
+                    optics.Capture(asset.PathId, root);
+                    continue;
+                }
                 if (!RewriteField(root, dependencies, local, renamed, result)) continue;
                 var data = root.WriteToByteArray(file.Reader.BigEndian);
                 if (!renamed && data.Length != asset.ByteSize)
@@ -305,6 +320,12 @@ public sealed class ReplacerService(LogService logger, ConfigurationService conf
                 asset.SetNewData(data);
                 modified = true;
             }
+        }
+        if (optics != null)
+        {
+            result.MigratedSights.Add(instance.name,
+                optics.Apply(root => RewriteField(root, dependencies, local, renamed, result)));
+            modified = true;
         }
         return modified;
     }

@@ -6,6 +6,10 @@ public sealed class RemapIndex
 {
     private readonly Dictionary<string, Dependency> _byCab = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Dependency> _renamedTargets = new(StringComparer.OrdinalIgnoreCase);
+    // Recognize the 40743 → 48982 OpticSight script pair in both built-in and regenerated maps.
+    internal bool SupportsOptics => Lookup("CAB-4c8de154fea0e1b5c327a448a8108807")?.Paths
+        .GetValueOrDefault(8689935317926321199L) == 7587713863844486591L;
+
     public int Count { get; }
     internal IReadOnlyList<BundleRemapEntry> Entries { get; }
 
