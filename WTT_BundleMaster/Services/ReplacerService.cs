@@ -1,306 +1,247 @@
-﻿using System.IO;
-using System.Text.RegularExpressions;
+using System.IO;
 using AssetsTools.NET;
 using AssetsTools.NET.Extra;
 using WTT_BundleMaster.Services;
 
 namespace WTT_BundleMaster;
 
-public class ReplacerService : IDisposable
+public sealed class ReplacerService(LogService logger, ConfigurationService config)
 {
-    private readonly LogService _logger;
-    private readonly ConfigurationService _config;
-    
-    public ReplacerService(LogService logger, ConfigurationService config)
+    public bool IsProcessing { get; private set; }
+    public event Action? StateChanged;
+
+    public async Task ProcessBundlesAsync(string inputDir, string outputDir, RemapIndex map)
     {
-        _logger = logger;
-        _config = config;
-    }
-    
-    public void Dispose()
-    {
-    }
-    
-    private bool IsBundleFile(string filePath)
-    {
-        const int signatureLength = 7;
-        if (new FileInfo(filePath).Length < signatureLength) return false;
-
-        Span<byte> buf = stackalloc byte[signatureLength];
-        using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        fs.Read(buf);
-
-        var sig = System.Text.Encoding.ASCII.GetString(buf);
-        return sig.StartsWith("UnityFS", StringComparison.Ordinal)
-               || sig.StartsWith("UnityWeb", StringComparison.Ordinal)
-               || sig.StartsWith("UnityRaw", StringComparison.Ordinal);
-    }
-
-
-public async Task ProcessBundlesAsync(string inputDir, string outputDir, List<BundleRemapEntry>? remapEntries)
-{
-    var cabMap = remapEntries?
-        .GroupBy(r => r.OldCabId, StringComparer.OrdinalIgnoreCase)
-        .ToDictionary(
-            g => g.Key,
-            g => g.First().NewCabId,
-            StringComparer.OrdinalIgnoreCase
-        ) ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-    var pathMap = remapEntries?
-        .SelectMany(r => r.AssetRemaps)
-        .GroupBy(a => a.OldPathId)
-        .ToDictionary(g => g.Key, g => g.First().NewPathId) ?? new Dictionary<long, long>();
-
-    try
-    {
-        var options = new ParallelOptions
-        { 
-            MaxDegreeOfParallelism = Environment.ProcessorCount 
-        };
-
-        var bundlePaths = Directory.GetFiles(inputDir, "*", SearchOption.AllDirectories)
-            .Where(IsBundleFile)
-            .ToList();
-
-        var total = bundlePaths.Count;
-        var processed = 0;
-
-        await Parallel.ForEachAsync(bundlePaths, options, async (bundlePath, ct) =>
+        if (IsProcessing) return;
+        IsProcessing = true;
+        try
         {
+            StateChanged?.Invoke();
+            await ProcessAsync(inputDir, outputDir, map);
+        }
+        finally
+        {
+            IsProcessing = false;
+            StateChanged?.Invoke();
+        }
+    }
+
+    private async Task ProcessAsync(string inputDir, string outputDir, RemapIndex map)
+    {
+        var input = Path.TrimEndingDirectorySeparator(Path.GetFullPath(inputDir));
+        var output = Path.TrimEndingDirectorySeparator(Path.GetFullPath(outputDir));
+        var inPlace = input.Equals(output, StringComparison.OrdinalIgnoreCase);
+        if (inPlace && !config.Config.Overwrite)
+            throw new InvalidOperationException("Select a separate output folder or explicitly enable overwrite.");
+        if (!inPlace && (output.StartsWith(input + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                         input.StartsWith(output + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("Use separate, non-overlapping input and output folders.");
+
+        var compress = config.Config.CompressBundles;
+        var paths = await Task.Run(() => Directory.EnumerateFiles(input, "*", SearchOption.AllDirectories)
+            .Where(BundleMapper.IsBundle).ToArray());
+        if (paths.Length == 0) throw new InvalidOperationException("No UnityFS bundles found.");
+
+        int changed = 0, unchanged = 0, failed = 0, unresolved = 0;
+        await Parallel.ForEachAsync(paths, new ParallelOptions { MaxDegreeOfParallelism = 2 }, (path, _) =>
+        {
+            var relative = Path.GetRelativePath(input, path);
             try
             {
-                var outputPath = Path.Combine(outputDir, Path.GetRelativePath(inputDir, bundlePath));
-                Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
-
-                var assetsManager = new AssetsManager();
-                await Task.Run(() => ProcessSingleBundle(assetsManager, bundlePath, outputPath, cabMap, pathMap));
-
-                var current = Interlocked.Increment(ref processed);
-                var progress = (int)((double)current / total * 100);
-                _logger.Log($"Processed {Path.GetFileName(bundlePath)} ({progress}%)");
+                var result = ProcessSingleBundle(path, Path.Combine(output, relative), map, compress);
+                if (result.Changed) Interlocked.Increment(ref changed);
+                else Interlocked.Increment(ref unchanged);
+                if (result.Missing.Count > 0)
+                {
+                    Interlocked.Increment(ref unresolved);
+                    logger.Log($"{relative} has {result.Missing.Count} unmapped dependencies or assets. " +
+                        string.Join(", ", result.Missing.Take(4)), LogLevel.Warning);
+                }
+                logger.Log($"{relative} updated {result.Pointers} references.", LogLevel.Info);
             }
             catch (Exception ex)
             {
-                _logger.Log($"Error processing {bundlePath}: {ex.Message}", LogLevel.Error);
+                Interlocked.Increment(ref failed);
+                logger.Log($"Failed to process {relative}. {ex.Message}", LogLevel.Error);
             }
+            return ValueTask.CompletedTask;
         });
+        logger.Log($"{changed} updated, {unchanged} unchanged, {failed} failed. " +
+                   $"{unresolved} bundles with unresolved references.",
+            failed > 0 ? LogLevel.Error : unresolved > 0 ? LogLevel.Warning : LogLevel.Success);
     }
-    catch (Exception ex)
-    {
-        _logger.Log($"Error processing bundle: {ex.Message}", LogLevel.Error);
-    }
-    finally
-    {
-        _logger.Log("Bundle processing completed successfully!", LogLevel.Success);
-        Thread.Sleep(100);
-    }
-}
-    
-    public async Task ProcessSingleBundle(AssetsManager assetsManager, string inputPath, string outputPath, 
-        Dictionary<string, string> cabMap, Dictionary<long, long> pathMap)
-    {
-        string tempOutputPath = Path.GetTempFileName();
-        string finalTempPath = Path.GetTempFileName();
 
+    private sealed class Result
+    {
+        public int Pointers;
+        public bool Changed;
+        public HashSet<string> Missing { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static Result ProcessSingleBundle(string input, string output, RemapIndex map, bool compress)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+        var temp = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var packed = temp + ".packed";
+        var result = new Result();
         try
         {
-            var bundle = assetsManager.LoadBundleFile(inputPath);
-            var assetsFile = assetsManager.LoadAssetsFileFromBundle(bundle, 0);
-
-            bool modified = ProcessCabDependencies(assetsManager, assetsFile, cabMap);
-            modified |= ProcessAssetsFile(assetsManager, assetsFile, pathMap);
-
-            if (modified)
+            var manager = new AssetsManager();
+            try
             {
-                SaveModifiedBundle(bundle, assetsFile, tempOutputPath);
-
-                assetsManager.UnloadBundleFile(bundle);
-                assetsManager.UnloadAssetsFile(assetsFile);
-
-                if (_config.Config.CompressBundles)
+                var bundle = manager.LoadBundleFile(input);
+                var indices = BundleMapper.SerializedFiles(bundle.file).ToArray();
+                if (indices.Length == 0) throw new InvalidDataException("Missing serialized files.");
+                foreach (var index in indices)
                 {
-                    CompressModifiedBundle(tempOutputPath, finalTempPath);
-                    File.Move(finalTempPath, outputPath, overwrite: true);
+                    var instance = manager.LoadAssetsFileFromBundle(bundle, index);
+                    if (!Rewrite(manager, instance, map, result)) continue;
+                    bundle.file.BlockAndDirInfo.DirectoryInfos[index].SetNewData(instance.file);
+                    result.Changed = true;
                 }
-                else
+                if (result.Changed)
                 {
-                    File.Move(tempOutputPath, outputPath, overwrite: true);
+                    using var writer = new AssetsFileWriter(File.Create(temp));
+                    bundle.file.Write(writer);
                 }
+            }
+            finally
+            {
+                manager.UnloadAll();
+            }
+
+            if (!result.Changed)
+            {
+                if (input.Equals(output, StringComparison.OrdinalIgnoreCase)) return result;
+                File.Copy(input, temp);
+            }
+            if (result.Changed && compress)
+            {
+                Compress(temp, packed);
+                File.Move(packed, output, true);
             }
             else
             {
-                File.Copy(inputPath, outputPath, overwrite: true);
+                File.Move(temp, output, true);
             }
-            assetsManager.UnloadAssetsFile(assetsFile);
-            assetsManager.UnloadBundleFile(bundle);
-        }
-        catch (Exception ex)
-        {
-            _logger.Log($"Error processing budnle: {ex.Message}", LogLevel.Error);
+            return result;
         }
         finally
         {
-            SafeDelete(tempOutputPath);
-            SafeDelete(finalTempPath);
+            File.Delete(temp);
+            File.Delete(packed);
         }
     }
 
-
-    private bool ProcessAssetsFile(AssetsManager am, AssetsFileInstance assetsFile, Dictionary<long, long> pathMap)
+    private static bool Rewrite(AssetsManager manager, AssetsFileInstance instance, RemapIndex map, Result result)
     {
-        bool modified = false;
-        foreach (AssetFileInfo asset in assetsFile.file.AssetInfos)
+        var file = instance.file;
+        var externals = file.Metadata.Externals;
+        // PPtr file IDs are 1-based indices into THIS serialized file's externals.
+        // File ID 0 and the asset table itself belong to the mod.
+        var dependencies = new Dictionary<int, RemapIndex.Dependency>();
+        var renamed = false;
+        for (var i = 0; i < externals.Count; i++)
         {
-            AssetTypeValueField baseField = am.GetBaseField(assetsFile, asset);
-            bool assetModified = false;
-
-            if (pathMap.TryGetValue(asset.PathId, out long newPathId))
+            var ext = externals[i];
+            var dependency = map.Lookup(ext.PathName);
+            if (dependency == null)
             {
-                asset.PathId = newPathId;
-                assetModified = true;
+                var name = Path.GetFileName(ext.PathName);
+                if (name.StartsWith("CAB-", StringComparison.OrdinalIgnoreCase))
+                    result.Missing.Add(name);
+                continue;
             }
 
-            assetModified |= ReplacePathIdsInFields(baseField, pathMap);
+            dependencies.Add(i + 1, dependency);
+            if (!dependency.Renamed) continue;
+            ext.PathName = ext.PathName.Replace(dependency.OldCab, dependency.NewCab, StringComparison.OrdinalIgnoreCase);
+            renamed = true;
+        }
 
-            if (assetModified)
+        if (dependencies.Count == 0) return false;
+        if (!file.Metadata.TypeTreeEnabled)
+            throw new InvalidDataException("The bundle has no type tree to locate external references.");
+
+        var modified = renamed;
+        foreach (var group in file.AssetInfos.GroupBy(a => a.TypeIdOrIndex))
+        {
+            var template = manager.GetTemplateBaseField(instance, group.First());
+            if (!HasReferences(template, renamed)) continue;
+            foreach (var asset in group)
             {
-                byte[] newAssetData = baseField.WriteToByteArray();
-                asset.SetNewData(newAssetData);
+                var root = manager.GetBaseField(instance, asset);
+                if (!RewriteField(root, dependencies, renamed, result)) continue;
+                var data = root.WriteToByteArray(file.Reader.BigEndian);
+                if (!renamed && data.Length != asset.ByteSize)
+                    throw new InvalidDataException($"Unexpected size change for object {asset.PathId}.");
+                asset.SetNewData(data);
                 modified = true;
             }
         }
         return modified;
     }
 
-    private bool ReplacePathIdsInFields(AssetTypeValueField field, Dictionary<long, long> pathMap)
-    {
-        bool modified = false;
+    private static bool HasReferences(AssetTypeTemplateField field, bool renamed) =>
+        field.Name == "m_FileID" || (renamed && field.ValueType == AssetValueType.String) ||
+        field.Children.Any(child => HasReferences(child, renamed));
 
-        if (field.TemplateField.Children?.Count == 2 &&
-            field.TemplateField.Children[0].Name == "m_FileID" &&
-            field.TemplateField.Children[1].Name == "m_PathID")
+    private static bool RewriteField(AssetTypeValueField field,
+        Dictionary<int, RemapIndex.Dependency> dependencies, bool renamed, Result result)
+    {
+        if (field.Children.Count == 2 && field.Children[0].FieldName == "m_FileID" &&
+            field.Children[1].FieldName == "m_PathID")
         {
-            AssetTypeValueField pathIdField = field.Get("m_PathID");
-            long originalPathId = pathIdField.Value.AsLong;
-            if (pathMap.TryGetValue(originalPathId, out long newPathId))
+            var fileId = field.Children[0].AsInt;
+            var path = field.Children[1];
+            if (fileId <= 0 || !dependencies.TryGetValue(fileId, out var dependency) || path.AsLong == 0)
+                return false;
+            if (!dependency.Paths.TryGetValue(path.AsLong, out var replacement))
             {
-                pathIdField.Value.AsLong = newPathId;
-                modified = true;
+                if (!dependency.Targets.Contains(path.AsLong))
+                {
+                    if (dependency.Renamed)
+                        throw new InvalidDataException($"Cannot redirect {dependency.OldCab} with unmapped asset {path.AsLong}.");
+                    result.Missing.Add($"{dependency.OldCab}/{path.AsLong}");
+                }
+                return false;
+            }
+            if (path.AsLong == replacement) return false;
+            path.AsLong = replacement;
+            result.Pointers++;
+            return true;
+        }
+
+        if (renamed && field.TemplateField.ValueType == AssetValueType.String)
+        {
+            var text = field.AsString;
+            if (!text.StartsWith("archive:/", StringComparison.OrdinalIgnoreCase)) return false;
+            foreach (var dependency in dependencies.Values)
+            {
+                if (!dependency.Renamed || !text.Contains(dependency.OldCab, StringComparison.OrdinalIgnoreCase)) continue;
+                field.AsString = text.Replace(dependency.OldCab, dependency.NewCab, StringComparison.OrdinalIgnoreCase);
+                return true;
             }
         }
 
-        foreach (AssetTypeValueField child in field.Children)
-        {
-            modified |= ReplacePathIdsInFields(child, pathMap);
-        }
-
-        return modified;
-    }
-
-    private bool ProcessCabDependencies(AssetsManager assetsManager,AssetsFileInstance assetsFile, Dictionary<string, string> cabMap)
-    {
-        bool modified = false;
-
-        var escapedKeys = cabMap.Keys.Select(Regex.Escape)
-            .OrderByDescending(k => k.Length)
-            .ToArray();
-        string cabPattern = string.Join("|", escapedKeys);
-
-        foreach (var extDep in assetsFile.file.Metadata.Externals)
-        {
-            string originalPath = extDep.PathName;
-            string newPath = Regex.Replace(originalPath, cabPattern,
-                m => cabMap[m.Value], 
-                RegexOptions.IgnoreCase
-            );
-
-            if (newPath != originalPath)
-            {
-                extDep.PathName = newPath;
-                modified = true;
-            }
-        }
-
-        foreach (var asset in assetsFile.file.AssetInfos)
-        {
-            var baseField = assetsManager.GetBaseField(assetsFile, asset);
-            modified |= ReplaceCabIdsInStrings(baseField, cabMap);
-        }
-
-        return modified;
-    }
-    private bool ReplaceCabIdsInStrings(AssetTypeValueField field, Dictionary<string, string> cabMap)
-    {
-        bool modified = false;
-
-        if (field.TemplateField.ValueType == AssetValueType.String)
-        {
-            var original = field.Value.AsString;
-            var escapedKeys = cabMap.Keys.Select(Regex.Escape)
-                .OrderByDescending(k => k.Length)
-                .ToArray();
-            string pattern = string.Join("|", escapedKeys);
-            var updated = Regex.Replace(original, pattern,
-                m => cabMap[m.Value],
-                RegexOptions.IgnoreCase
-            );
-
-            if (updated != original)
-            {
-                field.Value = new AssetTypeValue(AssetValueType.String, updated);
-                modified = true;
-            }
-        }
-
+        var changed = false;
         foreach (var child in field.Children)
-        {
-            modified |= ReplaceCabIdsInStrings(child, cabMap);
-        }
-
-        return modified;
-    }
-    private void SaveModifiedBundle(BundleFileInstance bundle, AssetsFileInstance assetsFile, string outputPath)
-    {
-        bundle.file.BlockAndDirInfo.DirectoryInfos[0].SetNewData(assetsFile.file);
-    
-        using var stream = File.Create(outputPath);
-        using var writer = new AssetsFileWriter(stream);
-        bundle.file.Write(writer);
+            changed |= RewriteField(child, dependencies, renamed, result);
+        return changed;
     }
 
-    private void CompressModifiedBundle(string inputPath, string outputPath)
+    private static void Compress(string input, string output)
     {
-        var compressManager = new AssetsManager();
-        var bundle = compressManager.LoadBundleFile(inputPath);
-    
+        var manager = new AssetsManager();
         try
         {
-            using var outputStream = File.Create(outputPath);
-            using var outputWriter = new AssetsFileWriter(outputStream);
-            bundle.file.Pack(outputWriter, AssetBundleCompressionType.LZMA);
+            var bundle = manager.LoadBundleFile(input);
+            using var writer = new AssetsFileWriter(File.Create(output));
+            bundle.file.Pack(writer, AssetBundleCompressionType.LZMA);
         }
         finally
         {
-            compressManager.UnloadBundleFile(bundle);
-        }
-    }
-
-    private void SafeDelete(string path, int maxRetries = 3)
-    {
-        for (int i = 0; i < maxRetries; i++)
-        {
-            try
-            {
-                if (File.Exists(path))
-                    File.Delete(path);
-                return;
-            }
-            catch (Exception ex)
-            {
-                _logger.Log($"Exception has occurred {ex.Message}", LogLevel.Error);
-            }
+            manager.UnloadAll();
         }
     }
 }
-

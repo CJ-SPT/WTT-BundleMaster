@@ -1,178 +1,55 @@
-﻿@inject RemapperService RemapperService
-@inject IFileDialogService FileDialogueService
-@inject LogService LogService
-@inject ConfigurationService ConfigService
-@using WTT_BundleMaster.Services
+@page "/remaps"
 @implements IDisposable
-<MudGrid>
-    <!-- SDK Path Section -->
-    <MudItem xs="12">
-        <MudTextField Label="SDK Path"
-                      @bind-Value="RemapperService.SdkPath"
-                      Variant="Variant.Outlined"
-                      ReadOnly
-                      Class="mb-2"
-                      Tooltip="Location of OLD assets or DEV assets (Broken IDs) │ Could be SDK files or previous game version"/>
+@inject RemapperService Remapper
+@inject ReplacerService Replacer
+@inject IFileDialogService Dialogs
 
-        <MudTooltip>
-            <ChildContent>
-                <MudButton Variant="Variant.Filled"
-                           Color="Color.Secondary"
-                           FullWidth="true"
-                           OnClick="() => RemapperService.PickSdkPath()"
-                           StartIcon="@Icons.Material.Filled.Construction"
-                           EndIcon="@Icons.Material.Filled.HelpOutline">
-                    Browse SDK/Old Version Files
-                </MudButton>
-            </ChildContent>
-            <TooltipContent>
-                Select folder containing development AssetBundles/StandaloneWindows<br/>
-                OR older version of the game with outdated IDs
-            </TooltipContent>
-        </MudTooltip>
-    </MudItem>
-    
-    <!-- Output File Section -->
-    <MudItem xs="12" Class="mt-4">
-        <MudTextField Label="Output File"
-                      @bind-Value="RemapperService.OutputPath"
-                      Variant="Variant.Outlined"
-                      ReadOnly
-                      Class="mb-2"/>
-        <MudButton Variant="Variant.Filled"
-                   Color="Color.Primary"
-                   FullWidth="true"
-                   OnClick="() => RemapperService.PickOutputPath()"
-                   StartIcon="@Icons.Material.Filled.Save">
-            Browse Output Path
-        </MudButton>
-    </MudItem>
-
-    <!-- Action Buttons -->
-    <MudItem xs="12" Class="mt-4">
-        <MudTooltip Text="@(GenerateDisabledText)" Disabled="@CanGenerate">
-            <ChildContent>
-                <MudButton Variant="Variant.Filled"
-                           Color="Color.Success"
-                           Disabled="@(!CanGenerate)"
-                           StartIcon="@Icons.Material.Filled.AutoAwesomeMosaic"
-                           Class="mr-2"
-                           OnClick="() => RemapperService.GenerateRemapAsync()">
-                    Generate Remap
-                </MudButton>
-            </ChildContent>
-            <TooltipContent>
-                @if (!CanGenerate)
-                {
-                <span class="text-error">Missing requirements:</span>
-                <ul class="pl-3 ma-0">
-                    @if (string.IsNullOrEmpty(RemapperService.GamePath)) {
-                    <li>• Game path not selected</li>}
-                    @if (string.IsNullOrEmpty(RemapperService.SdkPath)) {
-                    <li>• SDK path not selected</li>}
-                    @if (string.IsNullOrEmpty(RemapperService.OutputPath)) {
-                    <li>• Output path not selected</li>}
-                </ul>
-                }
-                else
-                {
-                @:Click to generate remap file
-                }
-            </TooltipContent>
-        </MudTooltip>
-
-        <MudButton Variant="Variant.Outlined"
-                   Color="Color.Secondary"
-                   StartIcon="@Icons.Material.Filled.Upload"
-                   OnClick="LoadRemap">
-            Load Existing
-        </MudButton>
-    </MudItem>
-
-    <!-- Progress and Logs -->
-    @if (RemapperService.IsProcessing)
-    {
-        <MudItem xs="12" Class="mt-4">
-            <MudProgressLinear Color="Color.Info" 
-                               Value="@RemapperService.Progress"
-                               Class="mb-2"/>
-            <MudText>Processing @RemapperService.CurrentFile...</MudText>
-        </MudItem>
-    }
-
-</MudGrid>
+<div class="toolbar">
+    <h1>Remaps</h1>
+    <button class="secondary" disabled="@Busy" @onclick="Remapper.LoadDefaultRemapAsync">
+        <Icon Name="layers"/> Use built-in remap
+    </button>
+    <button class="secondary" disabled="@Busy" @onclick="LoadRemap"><Icon Name="upload"/> Load JSON</button>
+</div>
+<ActiveRemap/>
+<div class="section">
+    <h2>Generate a remap</h2>
+    <p class="description">Select two game installations or matching StreamingAssets\Windows folders.</p>
+    <div class="form-stack">
+        <div class="pair">
+            <PathPicker Id="old" Label="Source · SPT 4.1" Hint="Select source" Value="@Remapper.SdkPath" OnPick="Remapper.PickSdkPath" Disabled="@Busy"/>
+            <PathPicker Id="new" Label="Target · SPT 5.0.x" Hint="Select target" Value="@Remapper.GamePath" OnPick="Remapper.PickGamePath" Disabled="@Busy"/>
+        </div>
+        <PathPicker Id="output" Label="Remap file" Hint="Select a JSON file to save" IconName="save" Value="@Remapper.OutputPath"
+                    OnPick="Remapper.PickOutputPath" Disabled="@Busy"/>
+    </div>
+    <div class="run-row">
+        <button class="primary" disabled="@(!CanGenerate)" @onclick="Remapper.GenerateRemapAsync">
+            <Icon Name="layers"/> Generate and load remap
+        </button>
+    </div>
+</div>
 
 @code {
-    private bool CanGenerate => !string.IsNullOrEmpty(RemapperService.GamePath) &&
-                               !string.IsNullOrEmpty(RemapperService.SdkPath) &&
-                               !string.IsNullOrEmpty(RemapperService.OutputPath);
-    private string GenerateDisabledText => !CanGenerate 
-        ? "Cannot generate remap - missing required fields" 
-        : "Ready to generate remap file";
+    private bool Busy => Remapper.IsProcessing || Replacer.IsProcessing;
+    private bool CanGenerate => !Busy && !string.IsNullOrEmpty(Remapper.GamePath) &&
+                                !string.IsNullOrEmpty(Remapper.SdkPath) && !string.IsNullOrEmpty(Remapper.OutputPath);
 
-    protected override async Task OnInitializedAsync()
+    protected override void OnInitialized()
     {
-        await ConfigService.InitializeAsync();
-    
-        RemapperService.GamePath = ConfigService.Config.LastRemapGamePath;
-        RemapperService.SdkPath = ConfigService.Config.LastRemapSdkPath;
-        RemapperService.OutputPath = ConfigService.Config.LastRemapOutputPath;
-
-        RemapperService.OnStateChanged += OnServiceStateChanged;
-        StateHasChanged();
+        Remapper.OnStateChanged += Refresh;
+        Replacer.StateChanged += Refresh;
     }
-
-    private async Task GenerateRemapAsync()
-    {
-        await RemapperService.GenerateRemapAsync();
-        if (!string.IsNullOrEmpty(RemapperService.OutputPath))
-        {
-            await RemapperService.LoadRemapAsync(RemapperService.OutputPath);
-            await HandleLoadComplete();
-        }
-    }
-    
-    private async void OnServiceStateChanged()
-    {
-        await InvokeAsync(() =>
-        {
-            StateHasChanged();
-        });
-    }
-
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
     public void Dispose()
     {
-        RemapperService.OnStateChanged -= OnServiceStateChanged;
-    }
-    
-    private async Task LoadRemap()
-    {
-        try 
-        {
-            var path = await FileDialogueService.PickFileAsync("JSON Files|*.json", "Load Remap File");
-            if (!string.IsNullOrEmpty(path))
-            {
-                await RemapperService.LoadRemapAsync(path);
-                await InvokeAsync(StateHasChanged);
-            }
-        }
-        catch (Exception ex)
-        {
-            Log($"Error loading remap file: {ex.Message}", LogLevel.Error);
-        }
-    }
-    private void Log(string message, LogLevel level = LogLevel.Info)
-    {
-        LogService.Log(message, level);
-    }
-    
-    private async Task HandleLoadComplete()
-    {
-        if (OnRemapLoaded.HasDelegate)
-        {
-            await OnRemapLoaded.InvokeAsync();
-        }
+        Remapper.OnStateChanged -= Refresh;
+        Replacer.StateChanged -= Refresh;
     }
 
-    [Parameter] public EventCallback OnRemapLoaded { get; set; }
+    private async Task LoadRemap()
+    {
+        var path = await Dialogs.PickFileAsync("JSON files|*.json", "Load remap");
+        if (!string.IsNullOrEmpty(path)) await Remapper.LoadRemapAsync(path);
+    }
 }

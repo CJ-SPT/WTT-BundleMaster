@@ -1,3 +1,7 @@
 ﻿/WTT_BundleMaster/obj
 /WTT_BundleMaster/bin
 /.idea
+
+/bin/
+/tests/**/bin/
+/tests/**/obj/

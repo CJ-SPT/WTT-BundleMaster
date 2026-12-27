@@ -1,38 +1,61 @@
-﻿@using WTT_BundleMaster.Services
-@inject ConfigurationService Config
-@inject LogService LogService
+@page "/search"
+@implements IDisposable
 @inject FileSearcherService SearchService
+@inject RemapperService Remapper
 
-<MudGrid>
-    <MudItem xs="12">
-        <MudTextField Label="Search Shared Assets"
-                      @bind-Value="_searchToken"
-                      Variant="Variant.Outlined"
-                      Class="mb-2"
-                      Tooltip="Search shared assets for the specified entity"/>
-
-        <MudButton Variant="Variant.Filled"
-                   Color="Color.Secondary"
-                   FullWidth="true"
-                   OnClick="() => OnSearch()"
-                   StartIcon="@Icons.Material.Filled.Construction"
-                   EndIcon="@Icons.Material.Filled.HelpOutline">
-            Search
-        </MudButton>
-    </MudItem>    
-</MudGrid>
+<h1>Asset search</h1>
+@if (Remapper.Map is { } map)
+{
+    <p class="description">Search @map.Count.ToString("N0") assets in @Remapper.LoadedName.</p>
+    <form class="search" @onsubmit="Find" @onsubmit:preventDefault>
+        <input type="search" aria-label="Asset name or PathID" placeholder="Enter an asset name or PathID"
+               @bind="_query" @bind:event="oninput" @bind:after="Reset"/>
+        <button type="submit" class="primary" disabled="@string.IsNullOrWhiteSpace(_query)">
+            <Icon Name="search"/> Search
+        </button>
+    </form>
+    @if (_matches != null)
+    {
+        <p role="status" class="description">@Summary</p>
+        <div class="results">
+            @foreach (var match in _matches.Take(Limit))
+            {
+                <article>
+                    <h2>@match.Asset.AssetName <small>@match.Asset.AssetType</small></h2>
+                    <p>@match.BundlePath</p>
+                    <div class="ids">
+                        <span>Source <code>@match.Asset.OldPathId</code></span>
+                        <span>Target <code>@match.Asset.NewPathId</code></span>
+                    </div>
+                </article>
+            }
+        </div>
+    }
+}
+else
+{
+    <ActiveRemap/>
+}
 
 @code {
-    private string _searchToken = string.Empty;
-    
-    private async Task OnSearch()
+    private const int Limit = 40;
+    private string _query = "";
+    private List<FileSearcherService.Match>? _matches;
+    private string Summary => _matches?.Count switch
     {
-        if (_searchToken == string.Empty)
-        {
-            LogService.Log("Cannot search for an empty string", LogLevel.Warning);
-            return;
-        }
+        0 => "No matches. Try part of the asset name or check the PathID.",
+        1 => "1 match",
+        > Limit => $"Showing the first {Limit} matches. Refine your search for more specific results.",
+        _ => $"{_matches?.Count} matches"
+    };
 
-        await SearchService.SearchAssetFiles(_searchToken);
+    private void Find()
+    {
+        if (Remapper.Map != null) _matches = SearchService.Search(Remapper.Map, _query, Limit + 1);
     }
+
+    private void Reset() => _matches = null;
+    protected override void OnInitialized() => Remapper.OnStateChanged += Refresh;
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+    public void Dispose() => Remapper.OnStateChanged -= Refresh;
 }

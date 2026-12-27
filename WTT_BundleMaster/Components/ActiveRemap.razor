@@ -1,0 +1,45 @@
+@implements IDisposable
+@inject RemapperService Remapper
+@inject NavigationManager Navigation
+
+<section class="map-card" aria-label="Current remap" role="status" aria-atomic="true">
+    <div class="map-art" aria-hidden="true"></div>
+    @if (Remapper.Map is { } map)
+    {
+        <div class="eyebrow live"><i></i>Active remap</div>
+        @if (Remapper.LoadedName == RemapperService.DefaultName)
+        {
+            <div class="map-name">SPT 4.1 <Icon Name="arrow"/><span class="visually-hidden">to</span> SPT 5.0.x</div>
+            <div class="map-detail"><span>EFT 40743 → 48982</span> <b></b> @map.Count.ToString("N0") assets</div>
+        }
+        else
+        {
+            <div class="map-name custom" title="@Remapper.LoadedName">@Remapper.LoadedName</div>
+            <div class="map-detail">Custom remap <b></b> @map.Count.ToString("N0") assets</div>
+        }
+    }
+    else if (Remapper.IsProcessing)
+    {
+        <div class="eyebrow">Preparing remap</div>
+        <div class="map-detail truncate">@Remapper.CurrentFile</div>
+        <progress max="100" value="@(Remapper.Progress > 0 ? Remapper.Progress : null)" aria-label="Remap progress"></progress>
+    }
+    else
+    {
+        <div class="map-name">No active remap</div>
+        @if (Navigation.ToBaseRelativePath(Navigation.Uri) == "remaps")
+        {
+            <div class="map-detail">Use the built-in remap, load JSON or generate a new map.</div>
+        }
+        else
+        {
+            <a class="link" href="/remaps">Choose a remap <Icon Name="arrow"/></a>
+        }
+    }
+</section>
+
+@code {
+    protected override void OnInitialized() => Remapper.OnStateChanged += Refresh;
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+    public void Dispose() => Remapper.OnStateChanged -= Refresh;
+}

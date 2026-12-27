@@ -1,0 +1,21 @@
+<div class="picker">
+    <span id="@Id">@Label</span>
+    <button class="path-field" type="button" aria-labelledby="@($"{Id} {Id}-value")"
+            title="@(string.IsNullOrEmpty(Value) ? Hint : Value)" @onclick="OnPick" disabled="@Disabled">
+        <Icon Name="@IconName"/>
+        <span class="truncate @(string.IsNullOrEmpty(Value) ? "placeholder" : "path")" id="@($"{Id}-value")">
+            <bdi dir="ltr">@(string.IsNullOrEmpty(Value) ? Hint : Value)</bdi>
+        </span>
+        <span class="browse">Browse</span>
+    </button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter, EditorRequired] public string Hint { get; set; } = "";
+    [Parameter] public string IconName { get; set; } = "folder";
+    [Parameter] public string Value { get; set; } = "";
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback OnPick { get; set; }
+}

@@ -1,50 +1,98 @@
-﻿@inject LogService LogService
 @implements IDisposable
+@inject LogService Logger
+@inject ReplacerService Replacer
+@inject RemapperService Remapper
 
-<MudPaper Class="pa-4" Style="height: 100%; display: flex; flex-direction: column;">
-    <div class="d-flex justify-space-between align-center mb-4">
-        <MudText Typo="Typo.h6">Activity Log (@_logCount)</MudText>
-        <MudButton OnClick="ClearLogs">Clear</MudButton>
+<section class="console @(_expanded ? "expanded" : "")" aria-label="Activity log">
+    <div class="log-head">
+        <Icon Name="terminal"/>
+        <h2>Activity log</h2>
+        <span class="count" title="Entries in the log">@_logs.Length</span>
+        @if (Replacer.IsProcessing || Remapper.IsProcessing)
+        {
+            <span class="working" role="status">@(Replacer.IsProcessing ? "Processing bundles…" : "Preparing remap…")</span>
+        }
+        <div class="tools">
+            @if (_copyMessage != null) { <span role="status">@_copyMessage</span> }
+            <button type="button" title="Copy log" aria-label="Copy log" disabled="@(_logs.Length == 0)" @onclick="Copy">
+                <Icon Name="copy"/>
+            </button>
+            <button type="button" title="Clear log" aria-label="Clear log" disabled="@(_logs.Length == 0)" @onclick="Logger.Clear">
+                <Icon Name="clear"/>
+            </button>
+            <button type="button" title="@ExpandLabel" aria-label="@ExpandLabel" aria-expanded="@(_expanded ? "true" : "false")"
+                    @onclick="() => _expanded = !_expanded">
+                <Icon Name="@(_expanded ? "down" : "up")"/>
+            </button>
+        </div>
     </div>
-
-    <MudTable Items="_displayedLogs" Virtualize="true" Bordered="true">
-        <HeaderContent>
-            <MudTh>Time</MudTh>
-            <MudTh>Message</MudTh>
-        </HeaderContent>
-        <RowTemplate>
-            <MudTd DataLabel="Time">@context.Timestamp</MudTd>
-            <MudTd DataLabel="Message">@context.Message</MudTd>
-        </RowTemplate>
-    </MudTable>
-</MudPaper>
+    <div role="log" aria-label="Recent activity" class="lines" tabindex="0">
+        @if (_logs.Length == 0)
+        {
+            <p>No activity yet.</p>
+        }
+        @foreach (var entry in _logs.Take(_visible))
+        {
+            <div class="line @entry.Level" @key="entry">
+                <time>@entry.Timestamp.ToString("HH:mm:ss")</time>
+                <span aria-label="@entry.Level" role="img" title="@entry.Level">
+                    <Icon Name="@(entry.Level switch { LogLevel.Success => "check", LogLevel.Error => "error", LogLevel.Warning => "warning", _ => "info" })"/>
+                </span>
+                <span>@entry.Message</span>
+            </div>
+        }
+        @if (_logs.Length > _visible)
+        {
+            <button class="link" @onclick="() => _visible += 50">Show older entries</button>
+        }
+    </div>
+</section>
 
 @code {
-    private IEnumerable<LogEntry> _displayedLogs = Enumerable.Empty<LogEntry>();
-    private int _logCount = 0;
+    private LogEntry[] _logs = [];
+    private int _visible = 50;
+    private bool _expanded;
+    private string? _copyMessage;
+    private string ExpandLabel => _expanded ? "Restore log" : "Expand log";
 
     protected override void OnInitialized()
     {
-        LogService.LogUpdated += UpdateLogs;
-        UpdateLogs(); 
+        Logger.LogUpdated += UpdateLogs;
+        Remapper.OnStateChanged += Refresh;
+        Replacer.StateChanged += Refresh;
+        UpdateLogs();
     }
 
-    private void UpdateLogs()
-    {
-        var logs = LogService.Logs; 
-        _displayedLogs = logs.Skip(Math.Max(0, logs.Count - 50)).Reverse(); 
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
 
-        InvokeAsync(StateHasChanged); 
-    }
-
-    private void ClearLogs()
+    private void UpdateLogs() => _ = InvokeAsync(() =>
     {
-        LogService.Clear(); 
+        _logs = Logger.Logs.Reverse().ToArray();
+        if (_logs.Length == 0) _visible = 50;
+        StateHasChanged();
+    });
+
+    private async Task Copy()
+    {
+        var text = string.Join(Environment.NewLine,
+            Enumerable.Reverse(_logs).Select(e => $"{e.Timestamp:HH:mm:ss} [{e.Level}] {e.Message}"));
+        try
+        {
+            await System.Windows.Application.Current.Dispatcher.InvokeAsync(() => System.Windows.Clipboard.SetText(text));
+            _copyMessage = "Copied";
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            _copyMessage = "Clipboard busy";
+        }
+        await Task.Delay(1800);
+        _copyMessage = null;
     }
 
     public void Dispose()
     {
-        LogService.LogUpdated -= UpdateLogs; 
-        GC.SuppressFinalize(this);
+        Logger.LogUpdated -= UpdateLogs;
+        Remapper.OnStateChanged -= Refresh;
+        Replacer.StateChanged -= Refresh;
     }
 }

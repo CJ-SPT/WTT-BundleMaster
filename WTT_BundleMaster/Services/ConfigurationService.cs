@@ -1,67 +1,46 @@
-﻿using System.IO;
-using System.Text;
+using System.IO;
 using System.Text.Json;
 
 namespace WTT_BundleMaster.Services;
 
 public class ConfigurationService
 {
-    public event Action OnConfigUpdated;
+    public event Action? OnConfigUpdated;
     private readonly string _configPath = "userSettings.json";
     private AppConfig _config = new();
 
     public AppConfig Config => _config;
 
-    public async Task InitializeAsync()
-    {
-        await LoadConfigurationAsync();
-    
-        OnConfigUpdated?.Invoke();
-    }
-    public async Task SaveConfigurationAsync()
-    {
-        var json = JsonSerializer.Serialize(_config);
-        await using var fileStream = new FileStream(
-            _configPath, 
-            FileMode.Create, 
-            FileAccess.Write, 
-            FileShare.None, 
-            bufferSize: 4096, 
-            useAsync: true
-        );
-            
-        var bytes = Encoding.UTF8.GetBytes(json);
-        await fileStream.WriteAsync(bytes);
-        OnConfigUpdated?.Invoke();
-    }
-
-    public async Task LoadConfigurationAsync()
+    // Keep WebView service registration on the WPF dispatcher at startup.
+    public void Initialize()
     {
         try
         {
-            if (!File.Exists(_configPath))
-            {
-                _config = new AppConfig();
-                return;
-            }
-
-            await using var fileStream = new FileStream(
-                _configPath, 
-                FileMode.Open, 
-                FileAccess.Read, 
-                FileShare.Read, 
-                bufferSize: 4096, 
-                useAsync: true
-            );
-
-            var result = await JsonSerializer.DeserializeAsync<AppConfig>(fileStream);
-            _config = result ?? new AppConfig();
+            if (!File.Exists(_configPath)) return;
+            using var stream = File.OpenRead(_configPath);
+            _config = JsonSerializer.Deserialize<AppConfig>(stream) ?? new AppConfig();
             ValidatePaths();
         }
-        catch
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
             _config = new AppConfig();
         }
+    }
+
+    private readonly SemaphoreSlim _saveLock = new(1, 1);
+
+    public async Task SaveConfigurationAsync()
+    {
+        await _saveLock.WaitAsync();
+        try
+        {
+            await File.WriteAllTextAsync(_configPath, JsonSerializer.Serialize(_config));
+        }
+        finally
+        {
+            _saveLock.Release();
+        }
+        OnConfigUpdated?.Invoke();
     }
 
     private void ValidatePaths()

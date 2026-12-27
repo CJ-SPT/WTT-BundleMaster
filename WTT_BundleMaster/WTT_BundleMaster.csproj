@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk.Razor">
+<Project Sdk="Microsoft.NET.Sdk.Razor">
 
     <PropertyGroup>
         <OutputType>WinExe</OutputType>
@@ -14,18 +14,16 @@
 
     <ItemGroup>
         <None Remove="Resources\*"/>
-        <EmbeddedResource Include="Resources\*"/>
+        <EmbeddedResource Include="Resources\*" Exclude="Resources\REMAP2019-2022.json;Resources\MudBlazor.*"/>
+        <Content Remove="Resources\*.json"/>
         <EmbeddedResource Remove="build\**" />
         <None Remove="build\**" />
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="AssetsTools.NET" Version="3.0.0" />
+        <PackageReference Include="AssetsTools.NET" Version="3.0.6" />
         <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Wpf" Version="8.0.71"/>
         <PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" Version="8.0.7"/>
-        <PackageReference Include="MudBlazor" Version="7.5.0"/>
-        <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
-        <PackageReference Include="Ookii.Dialogs.Wpf" Version="5.0.1" />
     </ItemGroup>
 
     <ItemGroup>

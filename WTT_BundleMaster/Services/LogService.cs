@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using WTT_BundleMaster.Services;
 
 namespace WTT_BundleMaster;
@@ -9,7 +9,7 @@ public class LogService
     private readonly ConcurrentQueue<LogEntry> _logQueue = new(); 
     private const int MaxLogs = 1000; 
     private const int ThrottleDelay = 75;
-    private bool _isThrottled; 
+    private int _isThrottled;
 
     private readonly ConfigurationService _config;
     private LogLevel CurrentLogLevel => _config.Config.LogLevel;
@@ -56,15 +56,15 @@ public class LogService
             }
         }
 
-        if (!_isThrottled)
-        {
-            _isThrottled = true;
-            _syncContext.Post(_ =>
-            {
-                LogUpdated?.Invoke();
-                Task.Delay(ThrottleDelay).ContinueWith(_ => _isThrottled = false); 
-            }, null);
-        }
+        if (Interlocked.Exchange(ref _isThrottled, 1) == 0)
+            _ = NotifyAfterDelay();
+    }
+
+    private async Task NotifyAfterDelay()
+    {
+        await Task.Delay(ThrottleDelay).ConfigureAwait(false);
+        Interlocked.Exchange(ref _isThrottled, 0);
+        _syncContext.Post(_ => LogUpdated?.Invoke(), null);
     }
 
     public void Clear()
