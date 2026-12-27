@@ -1,4 +1,5 @@
 @page "/settings"
+@implements IDisposable
 @inject ConfigurationService Settings
 @inject RemapperService Remapper
 @inject ReplacerService Replacer
@@ -18,6 +19,17 @@
         <input type="checkbox" role="switch" disabled="@Replacer.IsProcessing" @bind="Config.CompressBundles" @bind:after="Settings.SaveConfigurationAsync"/>
     </label>
     <label class="setting">
+        <span>Parallel workers<small>Auto balances CPU and memory. More workers use more RAM.</small></span>
+        <select @bind="Config.WorkerCount" @bind:after="Settings.SaveConfigurationAsync"
+                disabled="@(Replacer.IsProcessing || Remapper.IsProcessing)">
+            <option value="0">Auto</option>
+            @for (var i = 1; i <= BatchWorkers.Maximum; i++)
+            {
+                <option value="@i">@i</option>
+            }
+        </select>
+    </label>
+    <label class="setting">
         <span>Log level<small>Choose how much detail appears in the activity log.</small></span>
         <select @bind="Config.LogLevel" @bind:after="Settings.SaveConfigurationAsync">
             @foreach (var level in Enum.GetValues<LogLevel>())
@@ -31,5 +43,19 @@
 </div>
 
 @code {
+    protected override void OnInitialized()
+    {
+        Replacer.StateChanged += Refresh;
+        Remapper.OnStateChanged += Refresh;
+    }
+
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Replacer.StateChanged -= Refresh;
+        Remapper.OnStateChanged -= Refresh;
+    }
+
     private AppConfig Config => Settings.Config;
 }

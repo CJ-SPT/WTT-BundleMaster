@@ -19,6 +19,7 @@ public class ConfigurationService
             if (!File.Exists(_configPath)) return;
             using var stream = File.OpenRead(_configPath);
             _config = JsonSerializer.Deserialize<AppConfig>(stream) ?? new AppConfig();
+            _config.WorkerCount = Math.Clamp(_config.WorkerCount, 0, BatchWorkers.Maximum);
             ValidatePaths();
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)

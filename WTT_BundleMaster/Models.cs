@@ -26,6 +26,8 @@ public class AppConfig
     public string LastRemapOutputPath { get; set; } = string.Empty;
     public string LastRemapGamePath { get; set; } = string.Empty;
     public string LastRemapSdkPath { get; set; } = string.Empty;
+    // Zero selects an automatic limit at the start of each job.
+    public int WorkerCount { get; set; }
     public bool CompressBundles { get; set; } = true;
     public string GamePath { get; set; } = string.Empty;
     public LogLevel LogLevel { get; set; } = LogLevel.Warning;

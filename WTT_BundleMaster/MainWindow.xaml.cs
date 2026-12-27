@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Media;
+using System.Windows.Shell;
 using WTT_BundleMaster.Services;
 
 namespace WTT_BundleMaster;
@@ -92,12 +93,31 @@ public partial class MainWindow
         serviceCollection.AddSingleton<LogService>();
         serviceCollection.AddSingleton<IFileDialogService, WpfFileDialogService>();
         serviceCollection.AddScoped<RemapperService>();
-        serviceCollection.AddScoped<ReplacerService>();
+        serviceCollection.AddSingleton<ReplacerService>();
         serviceCollection.AddScoped<FileSearcherService>();
 
         serviceCollection.AddSingleton(_configService);
 
         var serviceProvider = serviceCollection.BuildServiceProvider();
         Resources["services"] = serviceProvider;
+
+        var replacer = serviceProvider.GetRequiredService<ReplacerService>();
+        TaskbarItemInfo = new TaskbarItemInfo();
+        replacer.ProgressChanged += UpdateTaskbar;
+        Closed += (_, _) => replacer.ProgressChanged -= UpdateTaskbar;
+    }
+
+    private void UpdateTaskbar(BundleProgress progress)
+    {
+        Dispatcher.InvokeAsync(() =>
+        {
+            TaskbarItemInfo.ProgressState = progress.Stage switch
+            {
+                BundleStage.Scanning or BundleStage.Indexing or BundleStage.Checking => TaskbarItemProgressState.Indeterminate,
+                BundleStage.Processing => TaskbarItemProgressState.Normal,
+                _ => TaskbarItemProgressState.None
+            };
+            TaskbarItemInfo.ProgressValue = progress.Total > 0 ? (double)progress.Completed / progress.Total : 0;
+        });
     }
 }

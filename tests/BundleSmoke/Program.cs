@@ -1,3 +1,4 @@
+using AssetsTools.NET;
 using AssetsTools.NET.Extra;
 using WTT_BundleMaster;
 using WTT_BundleMaster.Services;
@@ -18,6 +19,20 @@ var map = mapper.Map ?? throw new InvalidDataException("Missing embedded map.");
 
 var input = Directory.CreateDirectory(Path.Combine(work, "input")).FullName;
 var output = Path.Combine(work, "output");
+var snapshots = new List<BundleProgress>();
+replacer.ProgressChanged += snapshots.Add;
+Check(BatchWorkers.Resolve(0) is >= 1 && BatchWorkers.Resolve(0) <= Environment.ProcessorCount,
+    "Automatic worker limit out of range.");
+Check(BatchWorkers.Resolve(int.MaxValue) == Environment.ProcessorCount, "Worker limit exceeded processor count.");
+try
+{
+    await replacer.ProcessBundlesAsync(input, output, map);
+    throw new Exception("Empty input was accepted.");
+}
+catch (InvalidOperationException ex) when (ex.Message.Contains("No UnityFS"))
+{
+    Check(!replacer.IsProcessing && snapshots.Last().Stage == BundleStage.Stopped, "Stopped job stayed active.");
+}
 const string material = "defaultmaterial";
 File.Copy(Path.Combine(source, material), Path.Combine(input, material));
 var before = Inspect(Path.Combine(input, material));
@@ -40,6 +55,15 @@ foreach (var compress in new[] { true, false })
     config.Config.Overwrite = false;
 }
 
+var invalid = Path.Combine(input, "broken.bundle");
+File.WriteAllBytes(invalid, "UnityFS\0"u8.ToArray());
+await replacer.ProcessBundlesAsync(input, output, map);
+Check(replacer.Progress is { Stage: BundleStage.Complete, Total: 2, Completed: 2, Failed: 1, Updated: 1 },
+    "Failed bundle was omitted or counted twice.");
+Check(log.Logs.Any(e => e.Level == LogLevel.Error && e.Message.Contains("broken.bundle")), "Missing file error.");
+log.Clear();
+File.Delete(invalid);
+
 var other = "CAB-00000000000000000000000000000001";
 var renamed = "CAB-00000000000000000000000000000002";
 var custom = new RemapIndex([
@@ -54,6 +78,69 @@ ShowLog();
 var changed = Inspect(Path.Combine(output, material));
 Check(changed.Cab == renamed && changed.Shader == 99 && changed.Preload == 99 && changed.LocalId == before.LocalId,
     "CAB-scoped remap failed.");
+
+// The custom output references CAB "renamed" at PathID 99. Model a pack
+// that supplies that CAB in another directory, then break only the PathID.
+var pack = Directory.CreateDirectory(Path.Combine(work, "pack")).FullName;
+var checkedPack = Path.Combine(work, "checked");
+var consumer = Path.Combine(pack, "consumer.bundle");
+var provider = Path.Combine(Directory.CreateDirectory(Path.Combine(pack, "shared")).FullName, "provider.bundle");
+File.Copy(Path.Combine(output, material), consumer);
+await replacer.ProcessBundlesAsync(pack, checkedPack, custom);
+Check(!log.Logs.Any(e => e.Level == LogLevel.Warning), "Already redirected CAB was reported missing.");
+ShowLog();
+await replacer.ProcessBundlesAsync(pack, checkedPack, map);
+Check(log.Logs.Any(e => e.Level == LogLevel.Warning && e.Message.Contains(renamed)), "Unknown CAB was ignored.");
+ShowLog();
+
+WriteProvider(99);
+var staging = consumer + "." + Guid.NewGuid().ToString("N") + ".tmp";
+File.Copy(consumer, staging);
+File.Copy(consumer, staging + ".packed");
+snapshots.Clear();
+config.Config.WorkerCount = 1;
+await replacer.ProcessBundlesAsync(pack, checkedPack, map);
+config.Config.WorkerCount = 0;
+Check(snapshots.Select(p => p.Stage).Distinct().SequenceEqual(new[] { BundleStage.Scanning,
+    BundleStage.Indexing, BundleStage.Processing, BundleStage.Checking, BundleStage.Complete }),
+    "Missing progress stage.");
+Check(snapshots.All(p => p.Active <= p.Workers && p.Workers <= 1 && p.Percent is >= 0 and <= 100),
+    "Invalid worker count or percentage.");
+Check(snapshots.Last() is { Total: 2, Completed: 2, Updated: 1, Failed: 0, Percent: 100, Active: 0 },
+    "Incorrect final counts or staging file processed.");
+Check(!log.Logs.Any(e => e.Level == LogLevel.Warning), "Valid sibling dependency was reported missing.");
+Check(File.ReadAllBytes(consumer).SequenceEqual(File.ReadAllBytes(Path.Combine(checkedPack, "consumer.bundle"))),
+    "Local-only references changed.");
+Check(Inspect(Path.Combine(checkedPack, "shared", "provider.bundle")).Shader == expected.Shader,
+    "Game shader in the provider was not updated.");
+ShowLog();
+
+WriteProvider(100);
+File.Copy(consumer, Path.Combine(pack, "another.bundle"));
+await replacer.ProcessBundlesAsync(pack, checkedPack, map);
+Check(log.Logs.Count(e => e.Level == LogLevel.Warning && e.Message.Contains($"{renamed}/99") &&
+    e.Message.Contains("2 affected")) == 1, "Missing local PathID not grouped by dependency.");
+ShowLog();
+
+void WriteProvider(long id)
+{
+    var manager = new AssetsManager();
+    try
+    {
+        var bundle = manager.LoadBundleFile(Path.Combine(input, material));
+        var file = manager.LoadAssetsFileFromBundle(bundle, 0);
+        file.file.GetAssetsOfType(AssetClassID.Material).Single().PathId = id;
+        var entry = bundle.file.BlockAndDirInfo.DirectoryInfos[0];
+        entry.Name = renamed;
+        entry.SetNewData(file.file);
+        using var writer = new AssetsFileWriter(File.Create(provider));
+        bundle.file.Write(writer);
+    }
+    finally
+    {
+        manager.UnloadAll();
+    }
+}
 
 foreach (var (folder, i) in args.Skip(2).Select((path, i) => (path, i)))
 {

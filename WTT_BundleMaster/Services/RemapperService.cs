@@ -106,8 +106,10 @@ public sealed class RemapperService(IFileDialogService dialogs, LogService logge
 
         var files = Directory.GetFiles(source, "*", SearchOption.AllDirectories);
         var results = new ConcurrentBag<BundleRemapEntry>();
+        var progressLock = new object();
         int processed = 0, missing = 0, unmatched = 0, failed = 0;
-        Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = 4 }, path =>
+        var workers = BatchWorkers.Resolve(config.Config.WorkerCount);
+        Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = workers }, path =>
         {
             var relative = Path.GetRelativePath(source, path);
             try
@@ -131,12 +133,15 @@ public sealed class RemapperService(IFileDialogService dialogs, LogService logge
             }
             finally
             {
-                var count = Interlocked.Increment(ref processed);
-                if (count % 100 == 0 || count == files.Length)
+                lock (progressLock)
                 {
-                    Progress = count * 100.0 / files.Length;
-                    CurrentFile = relative;
-                    OnStateChanged?.Invoke();
+                    processed++;
+                    if (processed % 100 == 0 || processed == files.Length)
+                    {
+                        Progress = processed * 100.0 / files.Length;
+                        CurrentFile = relative;
+                        OnStateChanged?.Invoke();
+                    }
                 }
             }
         });

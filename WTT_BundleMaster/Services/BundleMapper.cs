@@ -20,6 +20,13 @@ public static class BundleMapper
 
     public static bool IsBundle(string path)
     {
+        // An interrupted in-place run can leave UnityFS staging files next to the originals.
+        var suffix = path.EndsWith(".tmp.packed", StringComparison.OrdinalIgnoreCase) ? 11 :
+            path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ? 4 : 0;
+        if (suffix > 0 && path.Length > suffix + 32 && path[^(suffix + 33)] == '.' &&
+            Guid.TryParseExact(path.AsSpan(path.Length - suffix - 32, 32), "N", out _))
+            return false;
+
         using var stream = File.OpenRead(path);
         Span<byte> signature = stackalloc byte[8];
         return stream.ReadAtLeast(signature, signature.Length, false) == signature.Length &&
@@ -96,7 +103,8 @@ public static class BundleMapper
         var manager = new AssetsManager();
         try
         {
-            var bundle = manager.LoadBundleFile(path);
+            using var stream = File.OpenRead(path);
+            var bundle = manager.LoadBundleFile(stream);
             return SerializedFiles(bundle.file)
                 .Select(index => ReadAssets(manager, manager.LoadAssetsFileFromBundle(bundle, index)))
                 .ToList();

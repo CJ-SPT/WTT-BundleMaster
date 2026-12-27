@@ -218,7 +218,7 @@ progress { width: 60%; height: 6px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .settings { border-top: 1px solid var(--stroke); }
-.setting { display: flex; align-items: center; justify-content: space-between; padding: 17px 0; gap: 16px; border-bottom: 1px solid var(--stroke); font-weight: 600; font-size: 15px; }
+.setting { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; gap: 16px; border-bottom: 1px solid var(--stroke); font-weight: 600; font-size: 15px; }
 .settings .picker { margin-top: 20px; }
 small { color: var(--muted); font-size: 14px; font-weight: 400; }
 .setting small { display: block; margin-top: 2px; }
@@ -232,6 +232,29 @@ input::placeholder { color: var(--subtle); }
 .results p { margin: 5px 0 10px; color: var(--muted); font-size: 14px; }
 .ids { font-size: 13px; color: var(--muted); column-gap: 26px; }
 code { color: var(--accent); font: 13px var(--mono); user-select: all; }
+.batch {
+    flex: none;
+    padding: 9px var(--gutter);
+    border-top: 1px solid var(--stroke);
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+.batch > div { display: flex; gap: 14px; align-items: center; min-height: 19px; }
+.batch strong { color: var(--text); font-size: 14px; }
+.batch .percent { color: var(--accent); min-width: 38px; text-align: right; }
+.batch .failures { color: var(--danger); }
+.batch .spacer { flex: 1; min-width: 0; }
+.batch .truncate { font-family: var(--mono); }
+.batch progress { display: block; width: 100%; height: 6px; margin: 6px 0; }
+.batch progress:determinate { appearance: none; }
+.batch progress::-webkit-progress-bar { background: var(--stroke); border-radius: 4px; }
+.batch progress::-webkit-progress-value { background: var(--accent); border-radius: 4px; }
+@media (max-width: 760px) {
+    .batch > div { gap: 8px; }
+    .batch, .batch strong { font-size: 12px; }
+}
 .console {
     display: flex;
     flex-direction: column;

@@ -1,0 +1,78 @@
+@implements IDisposable
+@inject ReplacerService Replacer
+
+@if (_snapshot is { } job)
+{
+    var label = job.Stage switch
+    {
+        BundleStage.Scanning => "Scanning folders",
+        BundleStage.Indexing => "Indexing files",
+        BundleStage.Processing => "Processing bundles",
+        BundleStage.Checking => "Checking references",
+        BundleStage.Complete => job.Failed == 0 ? "Processing complete" : "Completed with errors",
+        _ => "Processing stopped"
+    };
+    <section class="batch" aria-label="Conversion progress">
+        <div>
+            <strong role="status">@label</strong>
+            @if (job.Total > 0)
+            {
+                <span>@job.Completed.ToString("N0") / @job.Total.ToString("N0")</span>
+            }
+            <span class="spacer"></span>
+            @if (job.Stage is BundleStage.Indexing or BundleStage.Processing)
+            {
+                <span>@job.Active / @job.Workers workers</span>
+            }
+            <time title="Elapsed time">@job.Elapsed.ToString(job.Elapsed.TotalHours >= 1 ? @"h\:mm\:ss" : @"mm\:ss")</time>
+            @if (job.Total > 0 && job.Stage != BundleStage.Stopped)
+            {
+                <strong class="percent">@(job.Percent)%</strong>
+            }
+        </div>
+        @if (job.Stage != BundleStage.Stopped)
+        {
+            <progress aria-label="@label" max="@Math.Max(1, job.Total)" value="@(job.Total > 0 ? job.Completed : (int?)null)"></progress>
+        }
+        <div>
+            <span class="truncate spacer" title="@job.File">@job.File</span>
+            @if (job.Stage is BundleStage.Processing or BundleStage.Checking or BundleStage.Complete)
+            {
+                <span>@job.Updated.ToString("N0") updated</span>
+                <span>@((job.Completed - job.Updated - job.Failed).ToString("N0")) unchanged</span>
+                <span class="@(job.Failed > 0 ? "failures" : null)">@job.Failed failed</span>
+            }
+        </div>
+    </section>
+}
+
+@code {
+    private BundleProgress? _snapshot;
+    private bool _disposed;
+
+    protected override void OnInitialized()
+    {
+        Replacer.ProgressChanged += Refresh;
+        if (Replacer.IsProcessing) _snapshot = Replacer.Progress;
+    }
+
+    private void Refresh(BundleProgress current) => _ = InvokeAsync(async () =>
+    {
+        if (_disposed) return;
+        _snapshot = current;
+        StateHasChanged();
+        if (current.Stage is BundleStage.Complete or BundleStage.Stopped)
+        {
+            await Task.Delay(4000);
+            if (_disposed || !ReferenceEquals(_snapshot, current)) return;
+            _snapshot = null;
+            StateHasChanged();
+        }
+    });
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Replacer.ProgressChanged -= Refresh;
+    }
+}

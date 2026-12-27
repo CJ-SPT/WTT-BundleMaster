@@ -20,7 +20,7 @@
     }
     else if (Remapper.IsProcessing)
     {
-        <div class="eyebrow">Preparing remap</div>
+        <div class="eyebrow">Preparing remap @(Remapper.Progress > 0 ? $"{(int)Remapper.Progress}%" : "")</div>
         <div class="map-detail truncate">@Remapper.CurrentFile</div>
         <progress max="100" value="@(Remapper.Progress > 0 ? Remapper.Progress : null)" aria-label="Remap progress"></progress>
     }

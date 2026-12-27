@@ -1,6 +1,5 @@
 @implements IDisposable
 @inject LogService Logger
-@inject ReplacerService Replacer
 @inject RemapperService Remapper
 
 <section class="console @(_expanded ? "expanded" : "")" aria-label="Activity log">
@@ -8,9 +7,9 @@
         <Icon Name="terminal"/>
         <h2>Activity log</h2>
         <span class="count" title="Entries in the log">@_logs.Length</span>
-        @if (Replacer.IsProcessing || Remapper.IsProcessing)
+        @if (Remapper.IsProcessing)
         {
-            <span class="working" role="status">@(Replacer.IsProcessing ? "Processing bundles…" : "Preparing remap…")</span>
+            <span class="working" role="status">Preparing remap…</span>
         }
         <div class="tools">
             @if (_copyMessage != null) { <span role="status">@_copyMessage</span> }
@@ -59,7 +58,6 @@
     {
         Logger.LogUpdated += UpdateLogs;
         Remapper.OnStateChanged += Refresh;
-        Replacer.StateChanged += Refresh;
         UpdateLogs();
     }
 
@@ -93,6 +91,5 @@
     {
         Logger.LogUpdated -= UpdateLogs;
         Remapper.OnStateChanged -= Refresh;
-        Replacer.StateChanged -= Refresh;
     }
 }

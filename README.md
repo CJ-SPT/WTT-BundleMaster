@@ -12,6 +12,20 @@ BundleMaster updates external asset references in UnityFS mod bundles. The built
 
 The processor scans subfolders and keeps relative paths. It copies unchanged bundles byte for byte, skips non-bundle files, and uses LZMA for changed bundles unless compression is disabled in Settings. In-place overwrite is optional.
 
+### Performance and progress
+
+**Settings → Parallel workers** controls both conversion and remap generation. **Auto** chooses a limit at the start of each job based on logical processors and memory headroom. It reserves roughly 10% of processors and budgets 512 MiB per worker. Choose a number to override the limit, up to the logical processor count. Large bundles can use more memory than this estimate. Reduce the limit if memory runs low.
+
+The bar above the activity log shows the current stage, elapsed time, an active file and busy workers. Indexing counts all files. Processing starts a separate count for UnityFS bundles and shows how many were updated, unchanged or failed. The Windows taskbar also shows conversion progress when the window is minimized. The percentage measures files completed, so a large bundle can take longer than several small ones. Each worker handles one bundle at a time. Switching off **LZMA compression** speeds up conversion at the cost of larger output files.
+
+### Dependency warnings
+
+Select the entire mod bundle folder, including shared bundles alongside the item subfolders. The processor checks references against the other bundles in that run. It preserves sibling assets and their IDs. Warnings are grouped by the missing dependency or asset. Set **Settings → Log level** to **Info** before processing to see additional affected paths.
+
+- **CAB absent from input and remap** means the file is outside the selected folder and the current remap. Check the mod's required packs and the source game build.
+- **Missing local asset** means the referenced bundle is present but lacks the requested PathID. Check for mixed versions of the mod.
+- **Unmapped game asset** means a known game bundle has no match for that PathID in the loaded map. Check the source build or reassign the asset in Unity.
+
 ### What gets changed
 
 A Unity object reference identifies a serialized file and a PathID within it. The tool uses the source file's external dependency table to select the correct CAB before changing a PathID. This includes material shader pointers and AssetBundle preload tables. Local object IDs, local references and the original Unity version are preserved.
@@ -34,6 +48,6 @@ dotnet publish WTT_BundleMaster/WTT_BundleMaster.csproj -c Release -r win-x64 --
 dotnet run --project tests/BundleSmoke -c Release -- "E:\SPT 4.1.x" "E:\SPT 5.0.x"
 ```
 
-The smoke test expects the two builds above. It checks shader and preload resolution, local identity, CAB collisions, compression, repeat processing, and generation and reloading of the JSON map. Append optional mod bundle directories to process copies. The test prints its temporary output directory.
+The smoke test expects the two builds above. It checks shader and preload resolution, local identity, CAB collisions, compression, progress reporting, worker limits, repeat processing, and generation and reloading of the JSON map. Append optional mod bundle directories to process copies. The test prints its temporary output directory.
 
 The embedded resource is gzip-compressed BundleMaster JSON at `WTT_BundleMaster/Resources/SPT-4.1-5.0.json.gz`. The original 2019 → 2022 JSON remains in the repository for manual loading.

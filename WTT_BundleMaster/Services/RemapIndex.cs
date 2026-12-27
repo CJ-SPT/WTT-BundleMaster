@@ -5,6 +5,7 @@ namespace WTT_BundleMaster;
 public sealed class RemapIndex
 {
     private readonly Dictionary<string, Dependency> _byCab = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Dependency> _renamedTargets = new(StringComparer.OrdinalIgnoreCase);
     public int Count { get; }
     internal IReadOnlyList<BundleRemapEntry> Entries { get; }
 
@@ -17,9 +18,12 @@ public sealed class RemapIndex
                 throw new InvalidDataException("Missing CAB ID.");
 
             if (!_byCab.TryGetValue(entry.OldCabId, out var dependency))
-                _byCab.Add(entry.OldCabId, dependency = new Dependency(entry.OldCabId, entry.NewCabId));
+                _byCab.Add(entry.OldCabId, dependency = new Dependency(entry.OldCabId, entry.NewCabId, entry.OriginalBundlePath));
             if (!dependency.NewCab.Equals(entry.NewCabId, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Conflicting target CABs for {entry.OldCabId}.");
+
+            if (dependency.Renamed && !_renamedTargets.ContainsKey(entry.NewCabId))
+                _renamedTargets.Add(entry.NewCabId, new Dependency(entry.NewCabId, entry.NewCabId, entry.OriginalBundlePath));
 
             foreach (var asset in entry.AssetRemaps)
             {
@@ -29,6 +33,7 @@ public sealed class RemapIndex
                     throw new InvalidDataException($"Conflicting PathIDs for {entry.OldCabId}/{asset.OldPathId}.");
                 dependency.Paths[asset.OldPathId] = asset.NewPathId;
                 dependency.Targets.Add(asset.NewPathId);
+                if (dependency.Renamed) _renamedTargets[entry.NewCabId].Targets.Add(asset.NewPathId);
             }
         }
 
@@ -36,9 +41,10 @@ public sealed class RemapIndex
         if (Count == 0) throw new InvalidDataException("No matching assets found.");
     }
 
-    internal Dependency? Lookup(string path) => _byCab.GetValueOrDefault(Path.GetFileName(path));
+    internal Dependency? Lookup(string cab) =>
+        _byCab.GetValueOrDefault(cab) ?? _renamedTargets.GetValueOrDefault(cab);
 
-    internal sealed record Dependency(string OldCab, string NewCab)
+    internal sealed record Dependency(string OldCab, string NewCab, string BundlePath)
     {
         public Dictionary<long, long> Paths { get; } = new();
         public HashSet<long> Targets { get; } = new();
