@@ -52,7 +52,7 @@ Generation compares files with the same relative path. It matches named assets b
 
 ## Build and verify
 
-Use Windows x64 with a .NET SDK that targets .NET 8, the .NET 8 Desktop Runtime and WebView2. From the repository root, run the following in PowerShell. Distribute `bin/portable/WTT_BundleMaster.exe` on its own.
+Use Windows x64 with a .NET SDK that targets .NET 10, the .NET 10 Desktop Runtime and WebView2. From the repository root, run the following in PowerShell. Distribute `bin/portable/WTT_BundleMaster.exe` on its own.
 
 ```powershell
 dotnet build -c Release

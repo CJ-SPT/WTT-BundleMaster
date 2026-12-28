@@ -2,7 +2,7 @@
 
     <PropertyGroup>
         <OutputType>WinExe</OutputType>
-        <TargetFramework>net8.0-windows</TargetFramework>
+        <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
         <LangVersion>latestmajor</LangVersion>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
@@ -17,6 +17,9 @@
         <!-- Explicit inputs make a missing migration layout, map or UI file a build error. -->
         <EmbeddedResource Include="Resources\SPT-4.1-5.0.json.gz;Resources\Optics-48982.gz" />
         <EmbeddedResource Include="Resources\index.html;Resources\app.css;Resources\layers.svg;Resources\wtt_logo.ico" />
+        <!-- The portable app serves its entire web root from the embedded manifest. -->
+        <EmbeddedResource Include="$(PkgMicrosoft_AspNetCore_Components_WebView)\staticwebassets\blazor.*"
+                          Link="Resources\_framework\%(Filename)%(Extension)" />
         <Content Remove="Resources\*.json"/>
         <EmbeddedResource Remove="build\**" />
         <None Remove="build\**" />
@@ -24,8 +27,10 @@
 
     <ItemGroup>
         <PackageReference Include="AssetsTools.NET" Version="3.0.6" />
-        <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Wpf" Version="8.0.71"/>
-        <PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" Version="8.0.7"/>
+        <!-- Keep Blazor and its validation dependency on the patched .NET 10 servicing release. -->
+        <PackageReference Include="Microsoft.AspNetCore.Components.WebView" Version="10.0.16" GeneratePathProperty="true" />
+        <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Wpf" Version="10.0.130"/>
+        <PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" Version="11.0.1"/>
     </ItemGroup>
 
     <ItemGroup>
