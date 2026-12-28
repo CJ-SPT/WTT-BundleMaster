@@ -24,6 +24,10 @@ ShowLog();
 var map = mapper.Map ?? throw new InvalidDataException("Missing embedded map.");
 
 await OpticTests.VerifyAsync(source, work, replacer, map);
+Check(log.Logs.Any(e => e.Message.Contains("4 updated") && e.Message.Contains("Verified 4 optic modes")),
+    "The main conversion summary omitted migrated optics.");
+Check(Inspect(Path.Combine(work, "converted", "defaultmaterial")).Shader ==
+      Inspect(Path.Combine(target, "defaultmaterial")).Shader, "Mixed run did not update the material.");
 ShowLog();
 
 var brokenScope = OpticTests.CreateBrokenScope(source, work);
@@ -181,6 +185,11 @@ ShowLog();
 await mapper.LoadRemapAsync(config.Config.LastRemapOutputPath);
 ShowLog();
 Check(mapper.Map?.Count == map.Count, "Generated map count differs from built-in map for builds 40743 and 48982.");
+config.Config.CompressBundles = false;
+await replacer.ProcessBundlesAsync(Path.Combine(work, "optics"), Path.Combine(work, "regenerated"), mapper.Map!);
+Check(log.Logs.Any(e => e.Message.Contains("4 updated") && e.Message.Contains("Verified 4 optic modes")),
+    "Regenerated remap did not migrate the mixed bundle folder.");
+ShowLog();
 Console.WriteLine("PASS");
 
 void ShowLog()

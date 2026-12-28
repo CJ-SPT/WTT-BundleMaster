@@ -9,12 +9,14 @@
         <UseWPF>true</UseWPF>
         <GenerateEmbeddedFilesManifest>true</GenerateEmbeddedFilesManifest>
         <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-        <ApplicationIcon>Resources\WTT_LOGO.ico</ApplicationIcon>
+        <ApplicationIcon>Resources\wtt_logo.ico</ApplicationIcon>
     </PropertyGroup>
 
     <ItemGroup>
         <None Remove="Resources\*"/>
-        <EmbeddedResource Include="Resources\*" Exclude="Resources\REMAP2019-2022.json;Resources\MudBlazor.*"/>
+        <!-- Explicit inputs make a missing migration layout, map or UI file a build error. -->
+        <EmbeddedResource Include="Resources\SPT-4.1-5.0.json.gz;Resources\Optics-48982.gz" />
+        <EmbeddedResource Include="Resources\index.html;Resources\app.css;Resources\layers.svg;Resources\wtt_logo.ico" />
         <Content Remove="Resources\*.json"/>
         <EmbeddedResource Remove="build\**" />
         <None Remove="build\**" />

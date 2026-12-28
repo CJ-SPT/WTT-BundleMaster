@@ -2,12 +2,14 @@
 
 BundleMaster updates external asset references in UnityFS mod bundles. The built-in map pairs EFT **40743** (Unity 2022.3.43f1) with **48982** (Unity 6000.5.7f1). It contains 161,421 asset matches across 5,828 serialized files in 5,827 game bundles.
 
+The Windows x64 portable executable includes the .NET runtime, interface files, remap and optic layouts. It uses the Windows WebView2 Runtime. You can convert mod bundles without either game installation.
+
 ## Port a mod
 
 1. Open `WTT_BundleMaster.exe` and check the build numbers in the loaded map banner.
 2. In **Converter**, click **Browse** beside **Source folder** to choose the mod bundle folder. Keep the original bundles as a backup.
 3. Select a separate, preferably empty output folder outside the source tree. Existing files at matching output paths will be replaced.
-4. Click **Process bundles** and check the activity log. Review unresolved CABs or PathIDs before installing the output. Use **Asset search** to look up a name or PathID and compare source and target IDs.
+4. Click **Process bundles**. The same pass converts supported scopes and magnifiers alongside other assets. Check the activity log for updated files, verified optic modes and unresolved CABs or PathIDs. Use **Asset search** to look up a name or PathID and compare source and target IDs.
 5. Place the processed bundles in a test copy of the mod, retaining its other files. Check prefabs, textures and materials in game.
 
 The processor scans subfolders and keeps relative paths. It copies unchanged bundles byte for byte, skips non-bundle files, and uses LZMA for changed bundles unless compression is disabled in Settings. In-place overwrite is optional.
@@ -18,9 +20,9 @@ The processor scans subfolders and keeps relative paths. It copies unchanged bun
 
 The bar above the activity log shows the current stage, elapsed time, an active file and busy workers. Indexing counts all files. Processing starts a separate count for UnityFS bundles and shows how many were updated, unchanged or failed. The Windows taskbar also shows conversion progress when the window is minimized. The percentage measures files completed, so a large bundle can take longer than several small ones. Each worker handles one bundle at a time. Switching off **LZMA compression** speeds up conversion at the cost of larger output files.
 
-### Automatic optic migration
+### Scopes and magnifiers
 
-The built-in remap and JSON maps containing the same EFT 40743 → 48982 OpticSight script mapping enable **Automatic optic migration**. Click **Process bundles** as usual. You can rerun a pack that already had its references remapped.
+The built-in remap and JSON maps containing the same EFT 40743 → 48982 OpticSight script mapping convert legacy optics during normal processing. You can rerun a pack that already had its references remapped.
 
 BundleMaster reopens each migrated bundle before replacing the destination file. It checks the script bindings, component attachments, scope transform, lens renderer, optic settings and adjustable zoom handler. If a check fails, the destination stays untouched. The activity log reports the number of verified modes and bundles and the output folder. When using a separate output folder, install the files from that folder before testing in game.
 
@@ -50,11 +52,11 @@ Generation compares files with the same relative path. It matches named assets b
 
 ## Build and verify
 
-Use Windows x64 with a .NET SDK that targets .NET 8, the .NET 8 Desktop Runtime and WebView2. From the repository root, run the following in PowerShell.
+Use Windows x64 with a .NET SDK that targets .NET 8, the .NET 8 Desktop Runtime and WebView2. From the repository root, run the following in PowerShell. Distribute `bin/portable/WTT_BundleMaster.exe` on its own.
 
 ```powershell
 dotnet build -c Release
-dotnet publish WTT_BundleMaster/WTT_BundleMaster.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=None -o bin/publish
+dotnet publish WTT_BundleMaster/WTT_BundleMaster.csproj -c Release -p:PublishProfile=Portable
 dotnet run --project tests/BundleSmoke -c Release -- "E:\SPT 4.1.x" "E:\SPT 5.0.x"
 ```
 

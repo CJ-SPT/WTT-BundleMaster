@@ -83,8 +83,7 @@ public sealed class ReplacerService(LogService logger, ConfigurationService conf
                 ProcessSingleBundle(path, Path.Combine(output, relative), map, localCabs, compress, result);
                 completed.Add(result);
                 success = true;
-                var detail = result.Optics > 0 ? $" Verified {result.Optics} migrated optic modes." : "";
-                logger.Log($"{relative} updated {result.Pointers} references.{detail}", LogLevel.Info);
+                logger.Log($"{relative} updated {result.Pointers} references.{VerifiedOptics(result.Optics)}", LogLevel.Info);
             }
             catch (Exception ex)
             {
@@ -101,13 +100,18 @@ public sealed class ReplacerService(LogService logger, ConfigurationService conf
         var changed = completed.Count(r => r.Changed);
         var optics = completed.Sum(r => r.Optics);
         var unresolved = ReportDependencies(completed);
-        if (optics > 0)
-            logger.Log($"Migrated and verified {optics} optic modes in {completed.Count(r => r.Optics > 0)} bundles. " +
-                       $"Saved to {output}", LogLevel.Success);
-        logger.Log($"{changed} updated, {completed.Count - changed} unchanged, {failed} failed. " +
-                   $"{unresolved} bundles with unresolved references. Elapsed {tracker.Elapsed.TotalSeconds:N1} s.",
+        logger.Log($"{changed} updated, {completed.Count - changed} unchanged, {failed} failed.{VerifiedOptics(optics)} " +
+                   $"{unresolved} bundles with unresolved references. Elapsed {tracker.Elapsed.TotalSeconds:N1} s." +
+                   (completed.IsEmpty ? "" : $" Saved to {output}"),
             failed > 0 ? LogLevel.Error : unresolved > 0 ? LogLevel.Warning : LogLevel.Success);
     }
+
+    private static string VerifiedOptics(int count) => count switch
+    {
+        0 => "",
+        1 => " Verified 1 optic mode.",
+        _ => $" Verified {count} optic modes."
+    };
 
     private (string[] Paths, HashSet<string> Cabs) IndexLocalCabs(
         string[] files, string input, ParallelOptions options, BundleTracker tracker)

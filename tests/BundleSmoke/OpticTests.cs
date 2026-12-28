@@ -55,8 +55,11 @@ internal static class OpticTests
         foreach (var name in names)
             File.Copy(Path.Combine(source, Path.GetDirectoryName(Scope)!, name), Path.Combine(input, name));
 
+        // Use the normal converter on a mixed mod folder in one pass.
+        File.Copy(Path.Combine(source, "defaultmaterial"), Path.Combine(input, "defaultmaterial"));
         await replacer.ProcessBundlesAsync(input, output, map);
-        if (replacer.Progress is not { Updated: 3, Failed: 0 }) throw new InvalidDataException("Optic migration failed.");
+        if (replacer.Progress is not { Total: 4, Updated: 4, Failed: 0 })
+            throw new InvalidDataException("Mixed bundle migration failed.");
         await replacer.ProcessBundlesAsync(output, repeat, map);
         if (replacer.Progress is not { Updated: 0, Failed: 0 }) throw new InvalidDataException("Repeated optic migration.");
 
